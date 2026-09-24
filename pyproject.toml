@@ -29,7 +29,10 @@ sage = ["sageattention>=1.0.6,<2"]
 # aceleradores, nada los activa solo: se piden con 'provision set <clave> on'.
 # comfy-mcp es el servidor MCP de primera parte de Comfy Org; esta en beta
 # publica, de ahi que convenga fijarlo en uv.lock y no dejarlo flotando.
-mcp = ["comfy-mcp>=0.10,<1"]
+# comfy-cli va explicito: las tools de comfy-mcp envuelven la CLI 'comfy' pero
+# comfy-mcp no la declara como dependencia, asi que sin esto el servidor MCP
+# arranca y toda llamada muere con ModuleNotFoundError: comfy_cli.
+mcp = ["comfy-mcp>=0.10,<1", "comfy-cli>=1.14"]
 
 [dependency-groups]
 # Herramientas de desarrollo, no se instalan en el entorno de ejecucion.
