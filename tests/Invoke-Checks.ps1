@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Ejecuta el control de calidad del repositorio: PSScriptAnalyzer, Pester y pytest.
+    Ejecuta el control de calidad del repositorio: PSScriptAnalyzer sobre los
+    shims, gofmt/go vet/go test sobre el gestor y pytest sobre el probe.
 .DESCRIPTION
     Pensado para correr igual en local y en CI. Los modulos de PowerShell se
     buscan primero en .psmodules/ del propio repositorio, para no depender de
@@ -76,21 +77,27 @@ if (-not $SkipLint) {
     }
 }
 
-# --- 2. Pester ----------------------------------------------------------------
-Write-Host "`n=== Pester ===" -ForegroundColor Cyan
-$pester = Get-Module -ListAvailable Pester | Sort-Object Version -Descending | Select-Object -First 1
-if (-not $pester -or $pester.Version.Major -lt 5) {
-    Write-Host "Pester 5+ no disponible (encontrado: $(if ($pester) { $pester.Version } else { 'ninguno' })); se omite." -ForegroundColor Yellow
+# --- 2. Go: formato, vet y pruebas --------------------------------------------
+Write-Host "`n=== Go (gofmt, vet, test) ===" -ForegroundColor Cyan
+$go = Get-Command go -ErrorAction SilentlyContinue
+if (-not $go) {
+    $failures += "Go no esta instalado: el gestor no se puede compilar ni probar"
 }
 else {
-    Import-Module Pester -MinimumVersion 5.0 -Force
-    $cfg = New-PesterConfiguration
-    $cfg.Run.Path = $PSScriptRoot
-    $cfg.Run.PassThru = $true
-    $cfg.Output.Verbosity = 'Normal'
-    $result = Invoke-Pester -Configuration $cfg
-    if ($result.FailedCount -gt 0) {
-        $failures += "Pester: $($result.FailedCount) prueba(s) fallida(s)"
+    Push-Location $RepoRoot
+    try {
+        $gofmtList = @(& (Join-Path (Split-Path $go.Source) 'gofmt.exe') -l cmd internal)
+        if ($gofmtList.Count -gt 0) {
+            $failures += "gofmt: sin formatear: $($gofmtList -join ', ')"
+            $gofmtList | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
+        }
+        & $go.Source vet ./...
+        if ($LASTEXITCODE -ne 0) { $failures += "go vet: hallazgos" }
+        & $go.Source test ./...
+        if ($LASTEXITCODE -ne 0) { $failures += "go test: fallos" }
+    }
+    finally {
+        Pop-Location
     }
 }
 

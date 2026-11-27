@@ -1,6 +1,6 @@
 # Comodo — gestor de ComfyUI para Windows
 
-Gestor en **PowerShell Core (`pwsh`)** que automatiza la instalación, configuración y actualización de **ComfyUI** en Windows usando [`uv`](https://github.com/astral-sh/uv).
+Gestor escrito en **Go** (con un shim `comodo.ps1`) que automatiza la instalación, configuración y actualización de **ComfyUI** en Windows usando [`uv`](https://github.com/astral-sh/uv).
 
 El objetivo es que funcione en cualquier equipo: **el perfil de aceleración se deriva de la GPU que se detecte**, no de una configuración fija. Nada de hardware asumido ni de nodos impuestos.
 
@@ -11,10 +11,10 @@ El objetivo es que funcione en cualquier equipo: **el perfil de aceleración se 
 
 ## Inicio rápido
 
-Abre **PowerShell Core (pwsh)** en esta carpeta:
+Abre PowerShell en esta carpeta. La primera ejecución compila `bin\comodo.exe` (hace falta [Go](https://go.dev/dl/)):
 
 ```powershell
-# 1. Verificar dependencias (pwsh, uv, git y conectividad)
+# 1. Verificar dependencias (uv, git y conectividad)
 .\comodo.ps1 pre-requisites
 
 # 2. Detectar la GPU y calcular el perfil para esta máquina
@@ -123,7 +123,7 @@ Este gestor solo automatiza la ruta **CUDA**. Para GPUs AMD (ROCm, DirectML, ZLU
 
 | Comando | Alias | Descripción |
 | :--- | :--- | :--- |
-| `pre-requisites` | `prereqs`, `check` | Valida `pwsh`, `uv`, `git` y conectividad. Ofrece instalar lo que falte vía Winget. |
+| `pre-requisites` | `prereqs`, `check` | Valida `uv`, `git` y conectividad. Ofrece instalar lo que falte vía Winget. |
 | `probe` | `detect`, `hardware` | Detecta la GPU y guarda el perfil en `etc/config.json`. |
 | `provision apply` | `install` | Clona ComfyUI, crea `.venv` con `uv` e instala PyTorch y los aceleradores aplicables. |
 | `start` | `run` | Inicia ComfyUI con la configuración persistente. |
@@ -229,7 +229,7 @@ Todos aceptan tanto `clave valor` como `clave=valor`. Cada comando escribe en un
 .\comodo.ps1 provision reset          # limpia   (alias: reset)
 ```
 
-Los **extras opcionales** (hoy solo `mcp`) se declaran en una tabla de `Config.psm1` y como extra de `pyproject.toml`. A diferencia de los aceleradores, nada los activa solo: los elige el usuario. Quedan fijados en `uv.lock` como todo lo demás.
+Los **extras opcionales** (hoy solo `mcp`) se declaran en la tabla `OptionalExtras` de `internal/app/config.go` y como extra de `pyproject.toml`. A diferencia de los aceleradores, nada los activa solo: los elige el usuario. Quedan fijados en `uv.lock` como todo lo demás.
 
 **`manager`** — el `config.ini` de **ComfyUI-Manager** (no del núcleo de ComfyUI):
 
@@ -284,13 +284,14 @@ uv lock --upgrade-package sageattention
 pwsh -File tests/Invoke-Checks.ps1
 ```
 
-Ejecuta PSScriptAnalyzer, Pester, pytest y `uv lock --check`. Los módulos de PowerShell se buscan en `.psmodules/` del repositorio, para no depender del perfil del usuario:
+Ejecuta PSScriptAnalyzer sobre los shims, `gofmt`, `go vet` y `go test` sobre el gestor, pytest sobre el probe y `uv lock --check`. PSScriptAnalyzer se busca en `.psmodules/` del repositorio, para no depender del perfil del usuario:
 
 ```powershell
 New-Item -ItemType Directory -Path .psmodules -Force
-Save-PSResource -Name Pester -Path .psmodules -TrustRepository
 Save-PSResource -Name PSScriptAnalyzer -Path .psmodules -TrustRepository
 ```
+
+`comodo.ps1` recompila `bin\comodo.exe` solo si algún `.go`, `go.mod` o `go.sum` es más nuevo que el ejecutable. Para compilarlo a mano: `go build -o bin/comodo.exe ./cmd/comodo`.
 
 Lo mismo se ejecuta en CI sobre `windows-latest` (`.github/workflows/ci.yml`).
 
@@ -300,29 +301,36 @@ Lo mismo se ejecuta en CI sobre `windows-latest` (`.github/workflows/ci.yml`).
 
 ```text
 .
-├── comodo.ps1               # Punto de entrada
+├── comodo.ps1               # Shim: compila bin\comodo.exe si hace falta y lo ejecuta
 ├── comfy.ps1                # Alias de comodo.ps1
+├── go.mod / go.sum
+├── cmd/comodo/main.go       # Punto de entrada
+├── internal/
+│   ├── cli/                 # Comandos, alias y opciones
+│   ├── ordered/             # JSON que conserva orden y claves desconocidas
+│   ├── ui/                  # Consola: colores, prefijos y preguntas
+│   └── app/
+│       ├── common.go        # Localización de binarios, índices de CUDA, rutas seguras
+│       ├── config.go        # Carga, normalización y persistencia de configuración
+│       ├── checker.go       # Requisitos previos (pre-requisites)
+│       ├── probe.go         # Detección de hardware (probe)
+│       ├── installer.go     # Clonado y aprovisionamiento (provision apply)
+│       ├── runner.go        # Lanzador (start)
+│       ├── accelerators.go  # Aceleradores (accel)
+│       ├── manager.go       # Ajustes de ComfyUI-Manager (config.ini)
+│       ├── nodes.go         # Nodos personalizados
+│       ├── updater.go       # Actualizaciones (upgrade)
+│       ├── doctor.go        # Diagnóstico (doctor)
+│       └── cleaner.go       # Limpieza (reset)
 ├── etc/
 │   └── config.example.json  # Plantilla (config.json es local y está en .gitignore)
 ├── pyproject.toml           # Capa gestionada: objetivos de PyTorch y aceleradores
 ├── uv.lock                  # Versiones exactas (versionado)
-├── tests/
-│   ├── Invoke-Checks.ps1    # Lint + pruebas + verificacion del lock
-│   ├── Common.Tests.ps1     # Pester
-│   ├── Config.Tests.ps1     # Pester
-│   └── test_probe_hardware.py  # pytest: matriz de decision del probe
-└── src/
-    ├── Common.psm1          # Consola, localización de binarios, índices de CUDA
-    ├── Config.psm1          # Carga, normalización y persistencia de configuración
-    ├── Checker.psm1         # Requisitos previos (pre-requisites)
-    ├── Probe.psm1           # Detección de hardware (probe)
-    ├── probe_hardware.py    # Detección de GPU, solo biblioteca estándar
-    ├── Installer.psm1       # Clonado y aprovisionamiento (provision apply)
-    ├── Runner.psm1          # Lanzador (start)
-    ├── Nodes.psm1           # Nodos personalizados
-    ├── Updater.psm1         # Actualizaciones (upgrade)
-    ├── Doctor.psm1          # Diagnóstico (doctor)
-    └── Cleaner.psm1         # Limpieza (reset)
+├── src/
+│   └── probe_hardware.py    # Detección de GPU, solo biblioteca estándar
+└── tests/
+    ├── Invoke-Checks.ps1    # Lint + pruebas + verificacion del lock
+    └── test_probe_hardware.py  # pytest: matriz de decision del probe
 ```
 
 `etc/config.json` es local a cada máquina y no se versiona: contiene el hardware detectado y las preferencias del usuario.
@@ -332,7 +340,7 @@ Lo mismo se ejecuta en CI sobre `windows-latest` (`.github/workflows/ci.yml`).
 ## Requisitos
 
 - Windows 10/11
-- [PowerShell Core 7+](https://github.com/PowerShell/PowerShell)
+- [Go](https://go.dev/dl/) para compilar el gestor (`winget install --id GoLang.Go -e`)
 - [`uv`](https://github.com/astral-sh/uv) y `git` (el comando `pre-requisites` puede instalarlos con Winget)
 - Para la ruta acelerada: GPU NVIDIA con driver reciente
 

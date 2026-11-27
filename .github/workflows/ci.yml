@@ -30,19 +30,24 @@ jobs:
         # falta para las pruebas, que no importan torch.
         run: uv sync --only-group dev
 
+      - name: Instalar Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
       - name: Cachear modulos de PowerShell
         id: psmodules
         uses: actions/cache@v5
         with:
           path: .psmodules
-          key: psmodules-${{ runner.os }}-pester-pssa-v1
+          key: psmodules-${{ runner.os }}-pssa-v1
 
-      - name: Instalar Pester y PSScriptAnalyzer
+      - name: Instalar PSScriptAnalyzer
+        # Sigue haciendo falta para los shims comodo.ps1 y comfy.ps1.
         if: steps.psmodules.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path .psmodules -Force | Out-Null
-          Save-PSResource -Name Pester -Path .psmodules -TrustRepository
           Save-PSResource -Name PSScriptAnalyzer -Path .psmodules -TrustRepository
 
       - name: Analisis estatico y pruebas

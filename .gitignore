@@ -65,3 +65,6 @@ etc/config.json.corrupt-*.bak
 .idea/
 *.swp
 *.swo
+
+# Ejecutable del gestor, lo compila comodo.ps1
+bin/
