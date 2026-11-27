@@ -68,6 +68,9 @@ func DefaultConfig() *ordered.Object {
 			"python_version", "3.12",
 			"comfy_repo", "https://github.com/comfyanonymous/ComfyUI.git",
 			"install_dir", "ComfyUI",
+			// Almacen de modelos fuera de ComfyUI/. Vacio: ComfyUI usa solo
+			// su propia carpeta models y 'models get' no tiene destino.
+			"models_dir", nil,
 		),
 		// Lo rellena 'probe'. Vacio significa "sin detectar", no "ninguno".
 		"accelerators", []any{},
@@ -300,7 +303,7 @@ var (
 	}
 	provisionKeys = func() []string {
 		keys := []string{"cuda", "cuda_version", "python", "python_version",
-			"install_dir", "dir", "repo", "comfy_repo"}
+			"install_dir", "dir", "repo", "comfy_repo", "models_dir", "models"}
 		for _, e := range OptionalExtras {
 			keys = append(keys, e.Key)
 		}
@@ -466,6 +469,14 @@ func SetConfigProperty(key, value, scope string) bool {
 	case matchKey(k, "repo|comfy_repo"):
 		inst.Set("comfy_repo", s)
 		ui.Success("install.comfy_repo = " + s)
+	case matchKey(k, "models_dir|models"):
+		dir, ok := validModelsDir(value)
+		if !ok {
+			return false
+		}
+		inst.Set("models_dir", dir)
+		ui.Success("install.models_dir = " + dir)
+		ui.Info("ComfyUI la vera al proximo 'start'; 'models get' descarga ahi.")
 	default:
 		if _, ok := optionalExtra(k); ok {
 			cfg.Obj("extras").Set(k, b)
@@ -535,6 +546,9 @@ func ResetConfigProperty(key, scope string) bool {
 		reset(inst, dinst, "install_dir")
 	case matchKey(k, "repo|comfy_repo"):
 		reset(inst, dinst, "comfy_repo")
+	case matchKey(k, "models_dir|models"):
+		// Los modelos no se tocan: solo deja de usarse la carpeta.
+		reset(inst, dinst, "models_dir")
 	default:
 		if _, ok := optionalExtra(k); ok {
 			cfg.Obj("extras").Set(k, false)
@@ -592,6 +606,7 @@ func ShowSettingScope(scope string) bool {
 		ui.KeyVal("python_version", fv(inst.Value("python_version")))
 		ui.KeyVal("install_dir", fv(inst.Value("install_dir")))
 		ui.KeyVal("comfy_repo", fv(inst.Value("comfy_repo")))
+		ui.KeyVal("models_dir", FormatValue(inst.Value("models_dir"), "sin definir (solo ComfyUI/models)"))
 		ui.Println("")
 		ui.KeyVal("(torch_index_url)", FormatValue(inst.Value("torch_index_url"), "sin definir"))
 
@@ -605,7 +620,7 @@ func ShowSettingScope(scope string) bool {
 				ui.KeyVal(e.Key, estado+"  ("+e.Detalle+")")
 			}
 		}
-		ui.Info("'set' acepta alias: cuda, python, dir, repo.")
+		ui.Info("'set' acepta alias: cuda, python, dir, repo, models.")
 	}
 	ui.Println("")
 	return true
@@ -650,6 +665,7 @@ func ShowConfig() {
 	ui.KeyVal("Indice PyTorch", FormatValue(inst.Value("torch_index_url"), "sin definir"))
 	ui.KeyVal("Python", fv(inst.Value("python_version")))
 	ui.KeyVal("Directorio", fv(inst.Value("install_dir")))
+	ui.KeyVal("Modelos", FormatValue(inst.Value("models_dir"), "solo ComfyUI/models"))
 
 	ui.Section("Aceleradores")
 	accels := ordered.Objects(cfg.Value("accelerators"))

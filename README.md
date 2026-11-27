@@ -247,6 +247,32 @@ ComfyUI-Manager lee `config.ini` **al arrancar**, así que los cambios necesitan
 
 Los aceleradores tienen su propio comando (`accel`) y no se tocan desde aquí.
 
+### Modelos: `models_dir` y `models get`
+
+`models_dir` es una carpeta de modelos fuera de `ComfyUI/`, que se puede compartir entre instalaciones:
+
+```powershell
+.\comodo.ps1 provision set models_dir D:\Models
+```
+
+`start` genera `etc/extra_model_paths.yaml` con las subcarpetas estándar (`checkpoints`, `loras`, `vae`…) y se lo pasa a ComfyUI con `--extra-model-paths-config`, marcada como `is_default`. ComfyUI la suma a `ComfyUI/models`, y el `extra_model_paths.yaml` propio de ComfyUI se sigue cargando aparte. `provision unset models_dir` deja de usarla sin borrar nada.
+
+`models get` descarga de Civitai o Hugging Face a esa carpeta:
+
+```powershell
+.\comodo.ps1 models get "https://civitai.com/models/12345/nombre?modelVersionId=67890"
+.\comodo.ps1 models get https://huggingface.co/Comfy-Org/flux2/blob/main/split_files/vae/flux2-vae.safetensors
+.\comodo.ps1 models get civitai:12345@67890
+.\comodo.ps1 models get hf:org/repo --variant fp8 --type diffusion_models
+```
+
+- **Referencias:** una URL de la página, `civitai:ID[@versión]` o `hf:org/repo[/ruta][@revisión]`. Sin versión, Civitai usa la última. Hugging Face se fija al commit actual.
+- **Carpeta:** en Civitai sale del tipo de modelo; en Hugging Face, de `split_files/<carpeta>/`. Si no se puede deducir, la pregunta. `--type` la fuerza.
+- **Variantes:** si hay varios archivos, se elige de una lista o con `--variant <texto>`.
+- **Integridad:** se descarga a `<archivo>.part`. Ctrl+C lo conserva y repetir el comando reanuda. Antes de dejarlo en su sitio se verifica el SHA256 que publica el origen (Hugging Face no lo publica para archivos que no son LFS).
+- **Tokens:** `CIVITAI_TOKEN` y `HF_TOKEN` en el archivo `.env` de la raíz. Sin token se baja lo público.
+- **Inventario:** cada descarga queda anotada en `<models_dir>/comodo-models.json` con su origen, versión y hash.
+
 ### `provision reset` (alias: `reset`)
 ```powershell
 .\comodo.ps1 provision reset              # Pide confirmación

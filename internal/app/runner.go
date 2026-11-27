@@ -135,6 +135,11 @@ func Start(opt StartOptions) bool {
 	}
 	args = append(args, accelFlags...)
 	args = append(args, "--preview-method", preview, "--listen", listen, "--port", strconv.Itoa(port))
+	// El almacen se suma a ComfyUI/models; el yaml del usuario sigue
+	// cargandose por su cuenta.
+	if yaml := writeModelPaths(cfg); yaml != "" {
+		args = append(args, "--extra-model-paths-config", yaml)
+	}
 	for _, e := range rt.List("extra_args") {
 		args = append(args, ordered.Str(e))
 	}
@@ -163,6 +168,7 @@ func Start(opt StartOptions) bool {
 		manager = "activo, sin UI"
 	}
 	ui.KeyVal("Manager", manager)
+	ui.KeyVal("Modelos", FormatValue(ModelsDir(cfg), "solo ComfyUI/models"))
 	ui.KeyVal("URL", "http://"+listen+":"+strconv.Itoa(port))
 	if listen == "0.0.0.0" {
 		ui.Warn("Escuchando en 0.0.0.0: accesible desde toda la red local, sin autenticacion.")

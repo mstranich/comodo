@@ -21,6 +21,7 @@ __pycache__/
 ComfyUI/
 ComfyUI_windows_portable/
 models/
+!/internal/models/
 output/
 input/
 temp/
@@ -68,3 +69,9 @@ etc/config.json.corrupt-*.bak
 
 # Ejecutable del gestor, lo compila comodo.ps1
 bin/
+
+# Tokens de Civitai y Hugging Face (models get)
+.env
+
+# Generado por start a partir de install.models_dir
+etc/extra_model_paths.yaml

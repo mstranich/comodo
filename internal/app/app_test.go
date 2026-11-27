@@ -340,6 +340,45 @@ func TestSetConfigProperty(t *testing.T) {
 	}
 }
 
+func TestModelsDir(t *testing.T) {
+	root := withRoot(t, "")
+	store := filepath.Join(t.TempDir(), "Modelos")
+	capture(t, func() {
+		if SetConfigProperty("models_dir", filepath.Join(root, "ComfyUI", "models"), "provision") {
+			t.Error("acepto una carpeta dentro de ComfyUI/")
+		}
+		if !SetConfigProperty("models", store, "provision") {
+			t.Fatal("no acepto una carpeta valida")
+		}
+	})
+	cfg := LoadConfig()
+	if ModelsDir(cfg) != store {
+		t.Fatalf("models_dir = %q", ModelsDir(cfg))
+	}
+	yaml := writeModelPaths(cfg)
+	text := read(t, yaml)
+	if !strings.Contains(text, "base_path: '"+filepath.ToSlash(store)+"'") ||
+		!strings.Contains(text, "is_default: true") || !strings.Contains(text, "    loras: loras\n") {
+		t.Errorf("yaml incorrecto:\n%s", text)
+	}
+	if !isDir(filepath.Join(store, "checkpoints")) {
+		t.Error("no se crearon las carpetas del almacen")
+	}
+	capture(t, func() { ResetConfigProperty("models_dir", "provision") })
+	if writeModelPaths(LoadConfig()) != "" {
+		t.Error("sin models_dir no deberia generarse el yaml")
+	}
+}
+
+func TestModelsGetNeedsStore(t *testing.T) {
+	withRoot(t, "")
+	var ok bool
+	out := capture(t, func() { ok = ModelsGet("civitai:1", GetOptions{}) })
+	if ok || !strings.Contains(out, "models_dir") {
+		t.Errorf("sin almacen deberia indicar models_dir: %q", out)
+	}
+}
+
 func TestIni(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.ini")
 	write(t, path, "[default]\r\n# comentario\r\nsecurity_level = normal\r\nfile_logging = True\r\n")

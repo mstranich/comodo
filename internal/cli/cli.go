@@ -279,6 +279,33 @@ func accelerators(a args) (bool, error) {
 	return usage("Subcomando no reconocido: '" + sub + "'. Usa: list, enable, disable.")
 }
 
+func modelsCmd(a args) (bool, error) {
+	sub := a.sub("")
+	switch {
+	case match("get|download|dl", sub):
+		// La referencia es el primer argumento que no es opcion ni su valor.
+		var ref string
+		for i := 1; i < len(a); i++ {
+			if inFold(a[i], "--type", "-type", "--variant", "-variant", "--name", "-name") {
+				i++
+				continue
+			}
+			if ref == "" {
+				ref = a[i]
+			}
+		}
+		if ref == "" {
+			return usage("Uso: .\\comodo.ps1 models get <url|civitai:ID[@version]|hf:org/repo[/ruta]> [--type <carpeta>] [--variant <texto>] [--name <archivo>]")
+		}
+		return app.ModelsGet(ref, app.GetOptions{
+			Type:    a.option("type"),
+			Variant: a.option("variant"),
+			Name:    a.option("name"),
+		}), nil
+	}
+	return usage("Subcomando no reconocido: '" + sub + "'. Usa: get.")
+}
+
 // Commands es la tabla de comandos, en el orden en que se prueban.
 var Commands = []Command{
 	{"pre-requisites|prereqs|check", func(a args) (bool, error) {
@@ -295,6 +322,7 @@ var Commands = []Command{
 	{"manager|mgr", manager},
 	{"custom-nodes|custom-node|nodes|node", nodes},
 	{"accelerators|accelerator|accel", accelerators},
+	{"models|model", modelsCmd},
 	{"config|get", func(args) (bool, error) { app.ShowConfig(); return true, nil }},
 	{"upgrade|update", func(a args) (bool, error) {
 		return app.Upgrade(a.flag("core-only"), a.flag("nodes-only")), nil
@@ -357,7 +385,7 @@ func ShowHelp() {
 		"      legacy_ui.  (etc/config.json)",
 		"      Admite 'clave valor' y 'clave=valor'.\n",
 		"  " + ui.Yellow + " provision <list|set|unset> [clave] [valor]" + ui.Reset + " (prov)",
-		"      Ajustes de aprovisionamiento: cuda, python, install_dir, repo.",
+		"      Ajustes de aprovisionamiento: cuda, python, install_dir, repo, models_dir.",
 		"      Acciones: apply (instalar), reset (limpiar).\n",
 		"  " + ui.Yellow + " manager <list|set|unset> [clave] [valor]" + ui.Reset + " (mgr)",
 		"      Ajustes de ComfyUI-Manager (su config.ini). Se guardan y",
@@ -367,6 +395,11 @@ func ShowHelp() {
 		"      Gestiona nodos. Solo ComfyUI-Manager viene preinstalado.\n",
 		"  " + ui.Yellow + " accelerators <list|enable|disable>" + ui.Reset + " (accel)",
 		"      Gestiona los aceleradores detectados para tu GPU.\n",
+		"  " + ui.Yellow + " models get <url|referencia>" + ui.Reset + " (model)",
+		"      Descarga de Civitai o Hugging Face a la carpeta de models_dir.",
+		"      Referencias: civitai:ID[@version], hf:org/repo[/ruta][@revision].",
+		"      Opciones: --type <carpeta>, --variant <texto>, --name <archivo>",
+		"      Tokens en .env: CIVITAI_TOKEN, HF_TOKEN. Ctrl+C pausa; repetir reanuda.\n",
 		y("upgrade") + "(update)     Actualiza ComfyUI, nodos y aceleradores.",
 		y("doctor") + "              Comprueba el entorno contra el perfil detectado.",
 		y("provision reset") + "(alias: reset)",
@@ -383,6 +416,9 @@ func ShowHelp() {
 		"  .\\comodo.ps1 flag set port 8189",
 		"  .\\comodo.ps1 flag set legacy_ui=true",
 		"  .\\comodo.ps1 provision set cuda 13.0",
+		"  .\\comodo.ps1 provision set models_dir D:\\Models",
+		"  .\\comodo.ps1 models get \"https://civitai.com/models/12345?modelVersionId=67890\"",
+		"  .\\comodo.ps1 models get hf:Comfy-Org/flux2/split_files/vae --variant flux2-vae",
 		"  .\\comodo.ps1 manager set allow_git_url_install True\n",
 	}
 	for _, l := range lines {
