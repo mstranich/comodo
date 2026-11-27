@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"comodo/internal/models"
-	"comodo/internal/ordered"
 	"comodo/internal/ui"
 )
 
@@ -23,9 +22,26 @@ type GetOptions struct {
 	Name    string // nombre del archivo en disco
 }
 
-// InventoryFile es el inventario del almacen. Vive junto a los modelos para
-// que lo compartan todas las instalaciones que apunten ahi.
-func InventoryFile(dir string) string { return filepath.Join(dir, "comodo-models.json") }
+// storeDir devuelve la carpeta de modelos, o "" tras explicar como fijarla.
+func storeDir() string {
+	dir := ModelsDir(LoadConfig())
+	if dir == "" {
+		// Sin almacen no hay destino: ComfyUI/ es del usuario, no del gestor.
+		ui.Error("No hay carpeta de modelos configurada.")
+		ui.Info("Fijala con: .\\comodo.ps1 provision set models_dir D:\\Models")
+	}
+	return dir
+}
+
+// newModelsClient es una variable para que las pruebas apunten a un servidor local.
+var newModelsClient = func() *models.Client {
+	return models.NewClient(models.LoadTokens(filepath.Join(Root(), ".env")))
+}
+
+// interruptible devuelve un contexto que Ctrl+C cancela.
+func interruptible() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt)
+}
 
 // chooseFile elige el archivo a descargar: el unico, el que coincide con
 // --variant, o el que elija el usuario de una lista.
@@ -56,7 +72,7 @@ func chooseFile(files []models.File, variant string) (models.File, bool) {
 	answer := ui.Ask("Numero del archivo (vacio cancela)")
 	n, err := strconv.Atoi(answer)
 	if err != nil || n < 1 || n > len(files) {
-		ui.Info("Descarga cancelada.")
+		ui.Info("Cancelado.")
 		return models.File{}, false
 	}
 	return files[n-1], true
@@ -68,8 +84,12 @@ func listFiles(files []models.File) {
 		if strings.EqualFold(detail, f.Name) {
 			detail = ""
 		}
-		if f.Size > 0 {
-			detail = strings.TrimSpace(detail + "  (" + models.HumanSize(f.Size) + ")")
+		if n, exact := f.ShownSize(); n > 0 {
+			approx := ""
+			if !exact {
+				approx = "~"
+			}
+			detail = strings.TrimSpace(detail + "  (" + approx + models.HumanSize(n) + ")")
 		}
 		ui.Printf("  %s%3d%s  %s  %s%s%s\n", ui.Bold, i+1, ui.Reset, f.Name, ui.Gray, detail, ui.Reset)
 	}
@@ -88,17 +108,49 @@ func chooseFolder() string {
 	return models.NormalizeFolder(answer)
 }
 
-// ModelsGet descarga un modelo de Civitai o Hugging Face al almacen.
-func ModelsGet(refText string, opt GetOptions) bool {
-	cfg := LoadConfig()
-	dir := ModelsDir(cfg)
-	if dir == "" {
-		// Sin almacen no hay destino: ComfyUI/ es del usuario, no del gestor.
-		ui.Error("No hay carpeta de modelos configurada.")
-		ui.Info("Fijala con: .\\comodo.ps1 provision set models_dir D:\\Models")
+// downloadTo descarga con una linea de progreso y explica los errores.
+func downloadTo(ctx context.Context, client *models.Client, ref models.Ref, file models.File, dest string) bool {
+	if exists(dest + ".part") {
+		ui.Info("Hay una descarga parcial; se intenta reanudar.")
+	}
+	started := time.Now()
+	var last time.Time
+	err := client.Download(ctx, file, dest, func(done, total int64) {
+		if time.Since(last) < 500*time.Millisecond {
+			return
+		}
+		last = time.Now()
+		speed := float64(done) / time.Since(started).Seconds()
+		line := "  " + models.HumanSize(done)
+		if total > 0 {
+			line += fmt.Sprintf(" / %s  %3.0f%%", models.HumanSize(total), float64(done)*100/float64(total))
+		}
+		line += "  " + models.HumanSize(int64(speed)) + "/s"
+		ui.Printf("\r%-60s", line)
+	})
+	ui.Println("")
+	switch {
+	case errors.Is(err, models.ErrInterrupted):
+		ui.Warn("Descarga interrumpida. Repeti el mismo comando para reanudarla.")
+		return false
+	case err != nil:
+		reportRemoteError(ref, err)
 		return false
 	}
+	if file.SHA256 != "" {
+		ui.Success("Descargado y verificado (SHA256).")
+	} else {
+		ui.Success("Descargado. El origen no publica SHA256 para este archivo; se verifico solo el tamano.")
+	}
+	return true
+}
 
+// ModelsGet descarga un modelo de Civitai o Hugging Face al almacen.
+func ModelsGet(refText string, opt GetOptions) bool {
+	dir := storeDir()
+	if dir == "" {
+		return false
+	}
 	ref, err := models.ParseRef(refText)
 	if err != nil {
 		ui.Error(err.Error())
@@ -109,11 +161,13 @@ func ModelsGet(refText string, opt GetOptions) bool {
 		ui.Info("Validos: " + strings.Join(models.Folders, ", "))
 		return false
 	}
+	// Una version o revision explicita queda fija: 'update' no la mueve.
+	pinned := ref.VersionID != 0 || ref.Revision != ""
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := interruptible()
 	defer stop()
+	client := newModelsClient()
 
-	client := models.NewClient(models.LoadTokens(filepath.Join(Root(), ".env")))
 	ui.StepHeader("Descargando modelo: " + ref.String())
 	res, err := client.Resolve(ctx, ref)
 	if err != nil {
@@ -160,50 +214,17 @@ func ModelsGet(refText string, opt GetOptions) bool {
 	ui.KeyVal("Destino", dest)
 
 	if exists(dest) {
-		if alreadyThere(dest, file) {
-			ui.Success("Ya estaba descargado y coincide con el origen.")
-			recordInventory(dir, folder, name, res, file)
-			return true
+		if !alreadyThere(dest, file) {
+			ui.Error("Ya existe un archivo distinto en " + dest + ".")
+			ui.Info("Descargalo con otro nombre: --name <archivo>")
+			return false
 		}
-		ui.Error("Ya existe un archivo distinto en " + dest + ".")
-		ui.Info("Descargalo con otro nombre: --name <archivo>")
-		return false
-	}
-	if exists(dest + ".part") {
-		ui.Info("Hay una descarga parcial; se intenta reanudar.")
-	}
-
-	started := time.Now()
-	last := time.Time{}
-	err = client.Download(ctx, file, dest, func(done, total int64) {
-		if time.Since(last) < 500*time.Millisecond {
-			return
-		}
-		last = time.Now()
-		speed := float64(done) / time.Since(started).Seconds()
-		line := "  " + models.HumanSize(done)
-		if total > 0 {
-			line += fmt.Sprintf(" / %s  %3.0f%%", models.HumanSize(total), float64(done)*100/float64(total))
-		}
-		line += "  " + models.HumanSize(int64(speed)) + "/s"
-		ui.Printf("\r%-60s", line)
-	})
-	ui.Println("")
-	switch {
-	case errors.Is(err, models.ErrInterrupted):
-		ui.Warn("Descarga interrumpida. Repeti el mismo comando para reanudarla.")
-		return false
-	case err != nil:
-		reportRemoteError(ref, err)
+		ui.Success("Ya estaba descargado y coincide con el origen.")
+	} else if !downloadTo(ctx, client, ref, file, dest) {
 		return false
 	}
 
-	if file.SHA256 != "" {
-		ui.Success("Descargado y verificado (SHA256).")
-	} else {
-		ui.Success("Descargado. El origen no publica SHA256 para este archivo; no se verifico.")
-	}
-	recordInventory(dir, folder, name, res, file)
+	recordInventory(dir, folder, name, res, file, pinned)
 	ui.Info("ComfyUI lo vera en '" + folder + "' tras reiniciarlo o refrescar la lista de modelos.")
 	return true
 }
@@ -236,46 +257,4 @@ func reportRemoteError(ref models.Ref, err error) {
 		return
 	}
 	ui.Error(err.Error())
-}
-
-// recordInventory anota el archivo en el inventario del almacen.
-func recordInventory(dir, folder, name string, res *models.Resolved, f models.File) {
-	path := InventoryFile(dir)
-	inv := &ordered.Object{}
-	if data, err := os.ReadFile(path); err == nil {
-		if v, err := ordered.Parse(data); err == nil {
-			if o, ok := v.(*ordered.Object); ok {
-				inv = o
-			}
-		}
-	}
-	entries := inv.Obj("models")
-	if entries == nil {
-		entries = &ordered.Object{}
-		inv.Set("models", entries)
-	}
-	inv.SetDefault("version", 1)
-
-	entry := ordered.New(
-		"source", string(res.Ref.Source),
-		"ref", res.Ref.String(),
-		"title", res.Title,
-		"version", res.Version,
-		"file", f.Name,
-		"sha256", f.SHA256,
-		"page", res.Page,
-		"downloaded", time.Now().UTC().Format(time.RFC3339),
-	)
-	if f.Size > 0 {
-		entry.Set("size", f.Size)
-	}
-	entries.Set(folder+"/"+name, entry)
-
-	data, err := ordered.Marshal(inv)
-	if err == nil {
-		err = os.WriteFile(path, append(data, '\n'), 0o644)
-	}
-	if err != nil {
-		ui.Warn("No se pudo actualizar el inventario " + path + ": " + err.Error())
-	}
 }

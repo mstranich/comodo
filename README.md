@@ -273,6 +273,20 @@ Los aceleradores tienen su propio comando (`accel`) y no se tocan desde aquí.
 - **Tokens:** `CIVITAI_TOKEN` y `HF_TOKEN` en el archivo `.env` de la raíz. Sin token se baja lo público.
 - **Inventario:** cada descarga queda anotada en `<models_dir>/comodo-models.json` con su origen, versión y hash.
 
+El resto del grupo trabaja sobre ese inventario:
+
+```powershell
+.\comodo.ps1 models list                  # lo que hay, por carpeta, y lo que falta en disco
+.\comodo.ps1 models update --check        # solo informa versiones nuevas
+.\comodo.ps1 models update [nombre] [--yes]
+.\comodo.ps1 models scan                  # identifica por SHA256 lo que no esta en el inventario
+.\comodo.ps1 models remove <nombre> [--force]
+```
+
+- **`update`:** en Civitai busca la última versión y sigue la misma variante. Si la variante ya no existe, la pregunta. Borra el archivo anterior cuando el nombre cambia. En Hugging Face compara el SHA256 del archivo en el commit actual y lo reemplaza en el mismo nombre, solo cuando la descarga nueva ya está verificada. Lo descargado con una versión o revisión explícita (`civitai:ID@versión`, `hf:...@rev`) queda fijado y no se mueve.
+- **`scan`:** calcula el SHA256 de los modelos del almacén que no están en el inventario y los busca en Civitai. Lo que Civitai no conoce queda como "sin identificar" y no se vuelve a calcular mientras no cambie. También quita del inventario los archivos que ya no existen.
+- **`remove`:** acepta la ruta `carpeta/archivo`, el nombre del archivo o parte del título, siempre que sea inequívoco.
+
 ### `provision reset` (alias: `reset`)
 ```powershell
 .\comodo.ps1 provision reset              # Pide confirmación

@@ -302,8 +302,30 @@ func modelsCmd(a args) (bool, error) {
 			Variant: a.option("variant"),
 			Name:    a.option("name"),
 		}), nil
+	case match("list|ls|show", sub) || sub == "":
+		return app.ModelsList(), nil
+	case match("update|upgrade", sub):
+		return app.ModelsUpdate(a.positional(1), a.flag("check"), a.flag("yes", "y")), nil
+	case match("scan", sub):
+		return app.ModelsScan(), nil
+	case match("remove|rm|delete", sub):
+		name := a.positional(1)
+		if name == "" {
+			return usage("Uso: .\\comodo.ps1 models remove <nombre>")
+		}
+		return app.ModelsRemove(name, a.flag("force", "f")), nil
 	}
-	return usage("Subcomando no reconocido: '" + sub + "'. Usa: get.")
+	return usage("Subcomando no reconocido: '" + sub + "'. Usa: list, get, update, scan, remove.")
+}
+
+// positional devuelve el primer argumento desde i que no es un flag.
+func (a args) positional(i int) string {
+	for ; i < len(a); i++ {
+		if !strings.HasPrefix(a[i], "-") {
+			return a[i]
+		}
+	}
+	return ""
 }
 
 // Commands es la tabla de comandos, en el orden en que se prueban.
@@ -395,10 +417,13 @@ func ShowHelp() {
 		"      Gestiona nodos. Solo ComfyUI-Manager viene preinstalado.\n",
 		"  " + ui.Yellow + " accelerators <list|enable|disable>" + ui.Reset + " (accel)",
 		"      Gestiona los aceleradores detectados para tu GPU.\n",
-		"  " + ui.Yellow + " models get <url|referencia>" + ui.Reset + " (model)",
-		"      Descarga de Civitai o Hugging Face a la carpeta de models_dir.",
-		"      Referencias: civitai:ID[@version], hf:org/repo[/ruta][@revision].",
-		"      Opciones: --type <carpeta>, --variant <texto>, --name <archivo>",
+		"  " + ui.Yellow + " models <list|get|update|scan|remove>" + ui.Reset + " (model)",
+		"      Modelos de Civitai y Hugging Face en la carpeta de models_dir.",
+		"      get <url|civitai:ID[@version]|hf:org/repo[/ruta][@rev]>",
+		"          --type <carpeta>, --variant <texto>, --name <archivo>",
+		"      update [nombre] (--check solo informa, --yes sin preguntar)",
+		"      scan  identifica por SHA256 lo que ya hay en la carpeta",
+		"      remove <nombre> (--force)",
 		"      Tokens en .env: CIVITAI_TOKEN, HF_TOKEN. Ctrl+C pausa; repetir reanuda.\n",
 		y("upgrade") + "(update)     Actualiza ComfyUI, nodos y aceleradores.",
 		y("doctor") + "              Comprueba el entorno contra el perfil detectado.",

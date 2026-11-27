@@ -54,6 +54,16 @@ type File struct {
 	SHA256 string // hex en minusculas; "" si el origen no lo publica
 	Label  string // descripcion para elegir la variante
 	Folder string // carpeta deducida del archivo; "" si no se sabe
+
+	SizeHint int64 // tamano aproximado, solo para mostrar
+}
+
+// ShownSize devuelve el tamano exacto o, si no lo hay, el aproximado.
+func (f File) ShownSize() (int64, bool) {
+	if f.Size > 0 {
+		return f.Size, true
+	}
+	return f.SizeHint, false
 }
 
 // Resolved es lo que se sabe de una referencia antes de descargar.
@@ -254,7 +264,33 @@ func (c *Client) resolveCivitai(ctx context.Context, r Ref) (*Resolved, error) {
 		v.Model.Name, v.Model.Type = m.Name, m.Type
 		r.VersionID = v.ID
 	}
+	return civitaiResolved(r, v)
+}
 
+// ByHash busca en Civitai el modelo al que pertenece un SHA256. Devuelve
+// nil, nil si Civitai no lo conoce.
+func (c *Client) ByHash(ctx context.Context, sha string) (*Resolved, *File, error) {
+	var v civitaiVersion
+	_, err := c.getJSON(ctx, c.CivitaiAPI+"/model-versions/by-hash/"+sha, &v)
+	if err != nil {
+		if strings.Contains(err.Error(), "404") {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	res, err := civitaiResolved(Ref{Source: Civitai, ModelID: v.ModelID, VersionID: v.ID}, v)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range res.Files {
+		if res.Files[i].SHA256 == strings.ToLower(sha) {
+			return res, &res.Files[i], nil
+		}
+	}
+	return nil, nil, nil
+}
+
+func civitaiResolved(r Ref, v civitaiVersion) (*Resolved, error) {
 	res := &Resolved{
 		Ref:     r,
 		Title:   v.Model.Name,
@@ -277,14 +313,14 @@ func (c *Client) resolveCivitai(ctx context.Context, r Ref) (*Resolved, error) {
 		if f.Type != "" && !strings.EqualFold(f.Type, "Model") {
 			parts = append([]string{f.Type}, parts...)
 		}
-		// Civitai publica el tamano en KB con decimales: no es exacto, asi
-		// que solo se muestra; la verificacion la hace el SHA256.
-		parts = append(parts, fmt.Sprintf("~%s", HumanSize(int64(f.SizeKB*1024))))
 		file := File{
 			Name:   f.Name,
 			URL:    f.Download,
 			SHA256: strings.ToLower(f.Hashes["SHA256"]),
 			Label:  strings.Join(parts, " "),
+			// Civitai publica el tamano en KB con decimales: no es exacto,
+			// asi que solo se muestra; la verificacion la hace el SHA256.
+			SizeHint: int64(f.SizeKB * 1024),
 		}
 		if strings.EqualFold(f.Type, "VAE") {
 			file.Folder = "vae"
